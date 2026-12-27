@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -950,6 +949,729 @@
       <div id="formError" class="form-error" role="alert"></div>
 
       <div class="btn-row">
-        <button type="submit" class="btn btn-save" id="saveLotBtn">
+ <button type="submit" class="btn btn-save" id="saveLotBtn">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span id="saveBtnLabel">Save Lot</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="resetFormBtn">Clear</button>
+      </div>
+    </form>
+
+    <div class="storage-note">Saved safely on this device automatically. Works offline too.</div>
+  </section>
+
+  <!-- RIGHT PANEL: SAME-PAGE CHECK & REPORT PANEL -->
+  <section aria-label="Check and Report Panel">
+
+    <!-- Live Totals for Current View -->
+    <div class="stats-strip">
+      <div class="stat-tile">
+        <div class="st-label">Lots</div>
+        <div class="st-val" id="statLots">0</div>
+      </div>
+      <div class="stat-tile">
+        <div class="st-label">Total Pieces</div>
+        <div class="st-val" id="statPieces">0</div>
+      </div>
+      <div class="stat-tile highlight">
+        <div class="st-label">Total Amount</div>
+        <div class="st-val" id="statAmount">₹ 0</div>
+      </div>
+    </div>
+
+    <!-- Search Bar Card -->
+    <div class="card" style="padding: 14px 16px;">
+      <div class="field" style="margin-bottom: 0;">
+        <label for="searchInput">Search &amp; Check Report (Lot No. or Kapda Name)</label>
+        <div class="search-wrap">
+          <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="searchInput" class="search-input" placeholder="Search Lot No. (5001) or Kapda Name..." autocomplete="off">
+          <button type="button" class="clear-search-btn" id="clearSearchBtn" aria-label="Clear search">&times;</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Kapda-Wise Total Report -->
+    <div class="card" id="kapdaReportCard" style="display: none;">
+      <h2 class="panel-heading" style="margin-bottom: 10px;">
+        <span>Kapda Total Report</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="showAllKapdaBtn" style="display: none;">Show All</button>
+      </h2>
+<div class="kapda-summary-grid" id="kapdaSummaryGrid"></div>
+    </div>
+
+    <!-- Saved Lots List -->
+    <div class="card">
+      <h2 class="panel-heading" style="margin-bottom: 12px;">
+        <span id="reportListTitle">Saved Lots Report</span>
+      </h2>
+      <div id="lotsList" class="report-list"></div>
+    </div>
+
+  </section>
+
+</main>
+
+<!-- Delete Confirmation Modal -->
+<div id="deleteModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+  <div class="modal-box">
+    <h3 id="deleteModalTitle">Delete this lot?</h3>
+    <p id="deleteModalText">This entry will be removed permanently.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="cancelDeleteBtn">Cancel</button>
+      <button type="button" class="btn btn-danger btn-sm" id="confirmDeleteBtn">Yes, Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Notification -->
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORAGE_KEY = "cutting_pro_lots_v1";
+  var SIZES = ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"];
+
+  var lots = [];
+  var editingId = null;
+  var pendingDeleteId = null;
+  var selectedKapdaFilter = "";
+  var toastTimer = null;
+
+  // DOM References
+  var lotNoInput = document.getElementById("lotNo");
+  var autoLotHint = document.getElementById("autoLotHint");
+  var kapdaNameInput = document.getElementById("kapdaName");
+  var startSizeSelect = document.getElementById("startSize");
+  var endSizeSelect = document.getElementById("endSize");
+  var sizePreview = document.getElementById("sizePreview");
+  var totalPcsInput = document.getElementById("totalPcsInput");
+  var rateInput = document.getElementById("rateInput");
+  var liveTotalAmt = document.getElementById("liveTotalAmt");
+  var liveFormula = document.getElementById("liveFormula");
+  var formHeading = document.getElementById("formHeading");
+  var saveBtnLabel = document.getElementById("saveBtnLabel");
+  var editBanner = document.getElementById("editBanner");
+  var editBannerText = document.getElementById("editBannerText");
+  var searchInput = document.getElementById("searchInput");
+  var clearSearchBtn = document.getElementById("clearSearchBtn");
+  var showAllKapdaBtn = document.getElementById("showAllKapdaBtn");
+  var kapdaReportCard = document.getElementById("kapdaReportCard");
+  var kapdaSummaryGrid = document.getElementById("kapdaSummaryGrid");
+  var reportListTitle = document.getElementById("reportListTitle");
+  var lotsList = document.getElementById("lotsList");
+  var deleteModal = document.getElementById("deleteModal");
+  var deleteModalText = document.getElementById("deleteModalText");
+
+  // Storage Helpers
+  function normalizeLegacyLot(lot) {
+    if (!lot || typeof lot !== "object") return lot;
+    if (!lot.startSize || !lot.endSize) {
+      var activeSizes = [];
+      if (lot.sizes && typeof lot.sizes === "object") {
+        SIZES.forEach(function (sz) {
+          if (Number(lot.sizes[sz]) > 0) activeSizes.push(sz);
+        });
+      }
+      if (activeSizes.length > 0) {
+        lot.startSize = activeSizes[0];
+        lot.endSize = activeSizes[activeSizes.length - 1];
+      } else {
+        lot.startSize = "S";
+        lot.endSize = "5XL";
+      }
+    }
+    return lot;
+  }
+
+  function loadLots() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          lots = parsed.map(normalizeLegacyLot);
+        }
+      }
+    } catch (e) {
+      lots = [];
+    }
+  }
+
+  function saveLots() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(lots));
+    } catch (e) {
+      // In-memory fallback if storage is blocked
+    }
+  }
+
+  // Formatting Helpers
+  function formatNumber(n) {
+    var num = Number(n);
+    if (!isFinite(num)) num = 0;
+    try {
+      return num.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    } catch (e) {
+      return String(num);
+    }
+  }
+
+  function formatRupees(n) {
+    return "₹ " + formatNumber(n);
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function todayLabel() {
+    var d = new Date();
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+  }
+
+  function showToast(msg, isSuccess) {
+    var el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (isSuccess ? " success" : "");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove("show");
+    }, 2400);
+  }
+
+  function showError(msg) {
+    var el = document.getElementById("formError");
+    if (!msg) {
+      el.textContent = "";
+      el.classList.remove("show");
+    } else {
+      el.textContent = msg;
+      el.classList.add("show");
+    }
+  }
+
+  // Auto-Increment Lot No. (Last + 1)
+  function computeNextLotNo() {
+    if (lots.length === 0) return "";
+    var bestNum = null;
+    var bestPrefix = "";
+    var bestSuffix = "";
+    var bestPad = 0;
+
+    for (var i = 0; i < lots.length; i++) {
+      var raw = String(lots[i].lotNo || "").trim();
+      var match = raw.match(/^(.*?)(\d+)(\D*)$/);
+      if (!match) continue;
+      var num = parseInt(match[2], 10);
+      if (!isFinite(num)) continue;
+      if (bestNum === null || num > bestNum) {
+        bestNum = num;
+        bestPrefix = match[1];
+        bestSuffix = match[3];
+        bestPad = match[2].length;
+      }
+    }
+
+    if (bestNum === null) return "";
+    var nextStr = String(bestNum + 1);
+    while (nextStr.length < bestPad) {
+      nextStr = "0" + nextStr;
+    }
+    return bestPrefix + nextStr + bestSuffix;
+  }
+
+  function applyAutoLotNo() {
+    if (editingId) return;
+    var nextNo = computeNextLotNo();
+    lotNoInput.value = nextNo;
+    if (nextNo) {
+      autoLotHint.textContent = "Auto: Last + 1";
+      autoLotHint.style.display = "inline-block";
+    } else {
+      autoLotHint.textContent = "First lot number";
+      autoLotHint.style.display = "inline-block";
+    }
+  }
+
+  // Size Dropdowns
+  function buildSizeSelects() {
+    startSizeSelect.innerHTML = "";
+    endSizeSelect.innerHTML = "";
+    SIZES.forEach(function (sz) {
+      var o1 = document.createElement("option");
+      o1.value = sz;
+      o1.textContent = "From: " + sz;
+      startSizeSelect.appendChild(o1);
+
+      var o2 = document.createElement("option");
+      o2.value = sz;
+      o2.textContent = "To: " + sz;
+      endSizeSelect.appendChild(o2);
+    });
+    startSizeSelect.value = "S";
+    endSizeSelect.value = "5XL";
+    updateSizePreview();
+  }
+
+  function getSizeRangeLabel(start, end) {
+    if (!start && !end) return "-";
+    if (start === end) return start;
+    return start + " – " + end;
+  }
+
+  function updateSizePreview() {
+    var i1 = SIZES.indexOf(startSizeSelect.value);
+    var i2 = SIZES.indexOf(endSizeSelect.value);
+    if (i2 < i1) {
+      endSizeSelect.value = startSizeSelect.value;
+      i2 = i1;
+    }
+    var count = i2 - i1 + 1;
+    if (i1 === i2) {
+      sizePreview.textContent = "Only size: " + SIZES[i1];
+    } else {
+      sizePreview.textContent = SIZES[i1] + " to " + SIZES[i2] + "  (" + count + " sizes)";
+    }
+  }
+
+  function updateLiveTotal() {
+    var pcs = parseInt(totalPcsInput.value, 10);
+    if (!isFinite(pcs) || pcs < 0) pcs = 0;
+
+    var rate = parseFloat(rateInput.value);
+    if (!isFinite(rate) || rate < 0) rate = 0;
+
+    var totalAmt = Math.round(pcs * rate * 100) / 100;
+    liveTotalAmt.textContent = formatRupees(totalAmt);
+    liveFormula.textContent = (pcs > 0 && rate > 0)
+      ? formatNumber(pcs) + " × ₹ " + formatNumber(rate)
+      : "Pieces × Price";
+  }
+
+  function updateHeaderCount() {
+    var c = lots.length;
+    document.getElementById("headerLotCount").textContent = c + (c === 1 ? " Lot Saved" : " Lots Saved");
+  }
+
+  function getUniqueKapdaNames() {
+    var seen = {};
+    var list = [];
+    lots.forEach(function (lot) {
+      var clean = String(lot.kapdaName || "").trim();
+      var key = clean.toLowerCase();
+      if (clean && !seen[key]) {
+        seen[key] = true;
+        list.push(clean);
+      }
+    });
+    return list;
+  }
+function updateKapdaSuggestions() {
+    var names = getUniqueKapdaNames();
+    var dl = document.getElementById("kapdaSuggestions");
+    dl.innerHTML = "";
+    names.forEach(function (name) {
+      var opt = document.createElement("option");
+      opt.value = name;
+      dl.appendChild(opt);
+    });
+
+    var wrap = document.getElementById("recentKapdaChips");
+    wrap.innerHTML = "";
+    names.slice(0, 6).forEach(function (name) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn";
+      btn.textContent = name;
+      btn.addEventListener("click", function () {
+        kapdaNameInput.value = name;
+        showError("");
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function resetForm(keepEditingOff) {
+    kapdaNameInput.value = "";
+    startSizeSelect.value = "S";
+    endSizeSelect.value = "5XL";
+    updateSizePreview();
+    totalPcsInput.value = "";
+    rateInput.value = "";
+    updateLiveTotal();
+    showError("");
+
+    if (keepEditingOff !== false) {
+      editingId = null;
+      editBanner.classList.remove("show");
+      formHeading.textContent = "+ New Entry";
+      saveBtnLabel.textContent = "Save Lot";
+      applyAutoLotNo();
+    }
+  }
+
+  function startEditLot(id) {
+    var lot = null;
+    for (var i = 0; i < lots.length; i++) {
+      if (lots[i].id === id) {
+        lot = lots[i];
+        break;
+      }
+    }
+    if (!lot) return;
+
+    editingId = lot.id;
+    lotNoInput.value = lot.lotNo;
+    autoLotHint.textContent = "Editing";
+    kapdaNameInput.value = lot.kapdaName;
+    startSizeSelect.value = SIZES.indexOf(lot.startSize) !== -1 ? lot.startSize : "S";
+    endSizeSelect.value = SIZES.indexOf(lot.endSize) !== -1 ? lot.endSize : "5XL";
+    updateSizePreview();
+    totalPcsInput.value = lot.totalPcs > 0 ? String(lot.totalPcs) : "";
+    rateInput.value = lot.rate > 0 ? String(lot.rate) : "";
+    updateLiveTotal();
+    showError("");
+
+    editBannerText.textContent = "Editing Lot No. " + lot.lotNo;
+    editBanner.classList.add("show");
+    formHeading.textContent = "Edit Lot " + lot.lotNo;
+    saveBtnLabel.textContent = "Update Lot";
+
+    renderReport();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openDeleteModal(id) {
+    var lot = null;
+    for (var i = 0; i < lots.length; i++) {
+      if (lots[i].id === id) {
+        lot = lots[i];
+        break;
+      }
+    }
+    if (!lot) return;
+    pendingDeleteId = id;
+    deleteModalText.textContent = "Remove Lot No. " + lot.lotNo + " (" + lot.kapdaName + ") from saved records?";
+    deleteModal.classList.add("show");
+  }
+
+  function closeDeleteModal() {
+    pendingDeleteId = null;
+    deleteModal.classList.remove("show");
+  }
+
+  function handleSaveLot(e) {
+    e.preventDefault();
+    var lotNo = lotNoInput.value.trim();
+    var kapdaName = kapdaNameInput.value.trim();
+    var startSize = startSizeSelect.value;
+    var endSize = endSizeSelect.value;
+
+    var i1 = SIZES.indexOf(startSize);
+    var i2 = SIZES.indexOf(endSize);
+    if (i2 < i1) {
+      endSize = startSize;
+      endSizeSelect.value = startSize;
+    }
+
+    var pcsRaw = totalPcsInput.value.trim();
+    var totalPcs = parseInt(pcsRaw, 10);
+    if (!isFinite(totalPcs) || totalPcs < 0) totalPcs = 0;
+
+    var rateRaw = rateInput.value.trim();
+    var rate = parseFloat(rateRaw);
+    if (!isFinite(rate) || rate < 0) rate = 0;
+
+    if (!lotNo) {
+      showError("Please enter Lot No. (e.g. 5001).");
+      lotNoInput.focus();
+      return;
+    }
+    if (!kapdaName) {
+      showError("Please enter Kapda Name.");
+      kapdaNameInput.focus();
+      return;
+    }
+    if (pcsRaw === "" || totalPcs <= 0) {
+      showError("Please enter Total Pieces.");
+      totalPcsInput.focus();
+      return;
+    }
+    if (rateRaw === "" || rate <= 0) {
+      showError("Please enter 1 Piece Price (₹).");
+      rateInput.focus();
+      return;
+    }
+
+    showError("");
+    var totalAmount = Math.round(totalPcs * rate * 100) / 100;
+
+    if (editingId) {
+      for (var i = 0; i < lots.length; i++) {
+        if (lots[i].id === editingId) {
+          lots[i].lotNo = lotNo;
+          lots[i].kapdaName = kapdaName;
+          lots[i].startSize = startSize;
+          lots[i].endSize = endSize;
+          lots[i].totalPcs = totalPcs;
+          lots[i].rate = rate;
+          lots[i].totalAmount = totalAmount;
+          lots[i].updatedAt = Date.now();
+          break;
+        }
+      }
+      saveLots();
+      updateHeaderCount();
+      updateKapdaSuggestions();
+      resetForm(true);
+      renderReport();
+      showToast("Lot " + lotNo + " updated!", true);
+    } else {
+      var newLot = {
+        id: "lot_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
+        lotNo: lotNo,
+        kapdaName: kapdaName,
+        startSize: startSize,
+        endSize: endSize,
+        totalPcs: totalPcs,
+        rate: rate,
+        totalAmount: totalAmount,
+        dateLabel: todayLabel(),
+        createdAt: Date.now()
+      };
+      lots.unshift(newLot);
+      saveLots();
+      updateHeaderCount();
+      updateKapdaSuggestions();
+      resetForm(true);
+      renderReport();
+      showToast("Lot " + lotNo + " saved!", true);
+      kapdaNameInput.focus();
+    }
+  }
+
+  function renderReport() {
+    var query = searchInput.value.trim().toLowerCase();
+    clearSearchBtn.classList.toggle("show", query.length > 0);
+
+    // 1. Build Kapda-wise summary across ALL saved lots
+    var groups = {};
+    lots.forEach(function (lot) {
+      var raw = String(lot.kapdaName || "").trim();
+      var key = raw.toLowerCase();
+      if (!groups[key]) {
+        groups[key] = { key: key, name: raw, lotCount: 0, totalPcs: 0, totalAmt: 0 };
+      }
+      groups[key].lotCount += 1;
+      groups[key].totalPcs += Number(lot.totalPcs) || 0;
+      groups[key].totalAmt += Number(lot.totalAmount) || 0;
+    });
+
+    var groupArr = Object.keys(groups).map(function (k) { return groups[k]; });
+    groupArr.sort(function (a, b) { return b.totalAmt - a.totalAmt; });
+
+    // Validate active filter still exists
+    if (selectedKapdaFilter && !groups[selectedKapdaFilter]) {
+      selectedKapdaFilter = "";
+    }
+
+    if (groupArr.length > 0) {
+      kapdaReportCard.style.display = "block";
+      showAllKapdaBtn.style.display = selectedKapdaFilter ? "inline-flex" : "none";
+      var ksHtml = "";
+      groupArr.forEach(function (g) {
+        var isActive = selectedKapdaFilter === g.key;
+        ksHtml +=
+          '<button type="button" class="ks-card' + (isActive ? ' active' : '') + '" data-kapda-key="' + escapeHtml(g.key) + '">' +
+            '<div class="ks-top">' +
+              '<span class="ks-name">' + escapeHtml(g.name) + '</span>' +
+              '<span class="ks-lots">' + g.lotCount + (g.lotCount === 1 ? ' Lot' : ' Lots') + '</span>' +
+            '</div>' +
+            '<div class="ks-bottom">' +
+              '<span>' + formatNumber(g.totalPcs) + ' pcs</span>' +
+              '<span class="ks-amt">' + formatRupees(Math.round(g.totalAmt * 100) / 100) + '</span>' +
+            '</div>' +
+          '</button>';
+      });
+      kapdaSummaryGrid.innerHTML = ksHtml;
+    } else {
+      kapdaReportCard.style.display = "none";
+      kapdaSummaryGrid.innerHTML = "";
+    }
+
+    // 2. Filter lots by search query and selected Kapda card
+    var filtered = lots.filter(function (lot) {
+      if (selectedKapdaFilter && String(lot.kapdaName || "").trim().toLowerCase() !== selectedKapdaFilter) {
+        return false;
+      }
+      if (!query) return true;
+      var lotMatch = String(lot.lotNo || "").toLowerCase().indexOf(query) !== -1;
+      var kapdaMatch = String(lot.kapdaName || "").toLowerCase().indexOf(query) !== -1;
+      return lotMatch || kapdaMatch;
+    });
+
+    // 3. Update Report Totals strip
+    var sumPcs = 0;
+    var sumAmt = 0;
+    filtered.forEach(function (lot) {
+      sumPcs += Number(lot.totalPcs) || 0;
+      sumAmt += Number(lot.totalAmount) || 0;
+    });
+
+    document.getElementById("statLots").textContent = formatNumber(filtered.length);
+    document.getElementById("statPieces").textContent = formatNumber(sumPcs);
+    document.getElementById("statAmount").textContent = formatRupees(Math.round(sumAmt * 100) / 100);
+
+    if (selectedKapdaFilter && groups[selectedKapdaFilter]) {
+      reportListTitle.textContent = groups[selectedKapdaFilter].name + " Lots";
+    } else if (query) {
+      reportListTitle.textContent = "Search Results";
+    } else {
+      reportListTitle.textContent = "Saved Lots Report";
+    }
+
+    // 4. Render Lot Rows
+    if (lots.length === 0) {
+      lotsList.innerHTML =
+        '<div class="empty-state">' +
+          '<h3>No lots saved yet</h3>' +
+          '<p>Fill in Lot No., Kapda Name, Size Range, Total Pieces, and Price on the left, then tap <strong>Save Lot</strong>.</p>' +
+        '</div>';
+      return;
+    }
+
+    if (filtered.length === 0) {
+      lotsList.innerHTML =
+        '<div class="empty-state">' +
+          '<h3>No matching lot found</h3>' +
+          '<p>Try another Lot No. or Kapda Name.</p>' +
+        '</div>';
+      return;
+    }
+
+    var html = "";
+    filtered.forEach(function (lot) {
+      var isEditing = editingId === lot.id;
+      var rangeLbl = getSizeRangeLabel(lot.startSize, lot.endSize);
+      html +=
+        '<div class="lot-row' + (isEditing ? ' editing' : '') + '">' +
+          '<div class="lr-badge">' +
+            '<div class="lr-lbl">Lot</div>' +
+            '<div class="lr-num">' + escapeHtml(lot.lotNo) + '</div>' +
+          '</div>' +
+          '<div class="lr-mid">' +
+            '<div class="lr-kapda">' + escapeHtml(lot.kapdaName) + '</div>' +
+            '<div class="lr-meta">' +
+              '<span class="lr-size-pill">' + escapeHtml(rangeLbl) + '</span>' +
+              '<span>' + formatNumber(lot.totalPcs) + ' pcs</span>' +
+              '<span>₹ ' + formatNumber(lot.rate) + '/pc</span>' +
+              '<span>' + escapeHtml(lot.dateLabel || "") + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="lr-right">' +
+            '<div class="lr-total">' + formatRupees(lot.totalAmount) + '</div>' +
+            '<div class="lr-actions">' +
+              '<button type="button" class="btn btn-edit btn-sm" data-action="edit" data-id="' + escapeHtml(lot.id) + '">Edit</button>' +
+              '<button type="button" class="btn btn-delete btn-sm" data-action="delete" data-id="' + escapeHtml(lot.id) + '">Delete</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    });
+
+    lotsList.innerHTML = html;
+  }
+
+  // Event Wiring
+  document.getElementById("lotForm").addEventListener("submit", handleSaveLot);
+  startSizeSelect.addEventListener("change", updateSizePreview);
+  endSizeSelect.addEventListener("change", updateSizePreview);
+  totalPcsInput.addEventListener("input", updateLiveTotal);
+  rateInput.addEventListener("input", updateLiveTotal);
+
+  document.getElementById("resetFormBtn").addEventListener("click", function () {
+    resetForm(true);
+    kapdaNameInput.focus();
+  });
+
+  document.getElementById("cancelEditBtn").addEventListener("click", function () {
+    resetForm(true);
+    renderReport();
+    showToast("Edit cancelled", false);
+  });
+
+  searchInput.addEventListener("input", renderReport);
+  clearSearchBtn.addEventListener("click", function () {
+    searchInput.value = "";
+    renderReport();
+    searchInput.focus();
+  });
+
+  showAllKapdaBtn.addEventListener("click", function () {
+    selectedKapdaFilter = "";
+    renderReport();
+  });
+
+  kapdaSummaryGrid.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-kapda-key]");
+    if (!btn) return;
+    var key = btn.getAttribute("data-kapda-key");
+    selectedKapdaFilter = (selectedKapdaFilter === key) ? "" : key;
+    renderReport();
+  });
+lotsList.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    var action = btn.getAttribute("data-action");
+    var id = btn.getAttribute("data-id");
+    if (action === "edit") {
+      startEditLot(id);
+    } else if (action === "delete") {
+      openDeleteModal(id);
+    }
+  });
+
+  document.getElementById("cancelDeleteBtn").addEventListener("click", closeDeleteModal);
+  deleteModal.addEventListener("click", function (e) {
+    if (e.target === deleteModal) closeDeleteModal();
+  });
+  document.getElementById("confirmDeleteBtn").addEventListener("click", function () {
+    if (!pendingDeleteId) return;
+    lots = lots.filter(function (l) { return l.id !== pendingDeleteId; });
+    if (editingId === pendingDeleteId) {
+      resetForm(true);
+    }
+    saveLots();
+    updateHeaderCount();
+    updateKapdaSuggestions();
+    if (!editingId) applyAutoLotNo();
+    closeDeleteModal();
+    renderReport();
+    showToast("Lot deleted", false);
+  });
+
+  // Init
+  loadLots();
+  buildSizeSelects();
+  updateHeaderCount();
+  updateKapdaSuggestions();
+  applyAutoLotNo();
+  updateLiveTotal();
+  renderReport();
+})();
+</script>
+</body>
+</html>
